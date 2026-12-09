@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#06112a">
+  <meta name="description" content="Compartilhe suas fotos da Confraternização Grupo Meirelles 2026.">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Confraternização Grupo Meirelles 2026</title>
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <!-- Fundo decorativo (luzes suaves animadas) -->
+  <div class="bg" aria-hidden="true">
+    <span class="orb orb--1"></span>
+    <span class="orb orb--2"></span>
+    <span class="orb orb--3"></span>
+    <span class="grid"></span>
+  </div>
+
+  <main class="app" id="app">
+
+    <!-- =========================================================
+         TELA 1 — INÍCIO
+         ========================================================= -->
+    <section class="screen screen--home is-active" data-screen="home" aria-labelledby="home-title">
+      <header class="brand">
+        <span class="brand__mark" aria-hidden="true">GM</span>
+        <span class="brand__name">Grupo Meirelles</span>
+      </header>
+
+      <div class="hero">
+        <p class="eyebrow">
+          <span class="eyebrow__dot" aria-hidden="true"></span>
+          Álbum oficial do evento
+        </p>
+        <h1 class="hero__title" id="home-title">
+          Confraternização<br>
+          Grupo Meirelles <span class="hero__year">2026</span>
+        </h1>
+
+        <h2 class="hero__headline">Vamos registrar esse momento?</h2>
+        <p class="hero__text">
+          Cada sorriso, brinde e abraço desta noite merece ser lembrado.
+          Envie suas fotos e ajude a montar o álbum da nossa festa.
+        </p>
+
+        <button type="button" class="btn btn--primary btn--xl" data-action="open-picker">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8.5A2.5 2.5 0 0 1 6.5 6h1.3l1.1-1.6A1.5 1.5 0 0 1 10.1 4h3.8a1.5 1.5 0 0 1 1.2.6L16.2 6h1.3A2.5 2.5 0 0 1 20 8.5v8a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 4 16.5z"/><circle cx="12" cy="12.5" r="3.5"/></svg>
+          Enviar minhas fotos
+        </button>
+      </div>
+
+      <footer class="note">
+        <svg class="icon icon--sm" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10.5" width="14" height="9.5" rx="2.2"/><path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5"/></svg>
+        <span>As fotos vão direto para um álbum privado. Apenas a organização tem acesso.</span>
+      </footer>
+    </section>
+
+    <!-- =========================================================
+         TELA 2 — REVISÃO (prévia, remover, adicionar, confirmar)
+         ========================================================= -->
+    <section class="screen screen--review" data-screen="review" aria-labelledby="review-title" hidden>
+      <header class="topbar">
+        <button type="button" class="icon-btn" data-action="cancel-review" aria-label="Voltar ao início">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>
+        </button>
+        <div class="topbar__titles">
+          <h2 class="topbar__title" id="review-title">Suas fotos</h2>
+          <p class="topbar__subtitle" id="review-count">0 selecionadas</p>
+        </div>
+        <span class="topbar__spacer"></span>
+      </header>
+
+      <ul class="thumbs" id="thumbs" aria-label="Fotos selecionadas">
+        <!-- Miniaturas inseridas pelo script.js -->
+      </ul>
+
+      <div class="review__footer">
+        <label class="field" for="guest-name">
+          <span class="field__label">Seu nome <em>(opcional)</em></span>
+          <input class="field__input" id="guest-name" type="text" maxlength="40" autocomplete="name"
+                 placeholder="Para sabermos quem registrou">
+        </label>
+
+        <button type="button" class="btn btn--primary btn--block" id="btn-send" data-action="send">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5.5 11.5 12 5l6.5 6.5"/></svg>
+          <span id="btn-send-label">Enviar fotos</span>
+        </button>
+      </div>
+    </section>
+
+    <!-- =========================================================
+         TELA 3 — ENVIANDO (progresso)
+         ========================================================= -->
+    <section class="screen screen--sending" data-screen="sending" aria-labelledby="sending-title" hidden>
+      <div class="progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="progress">
+        <svg class="progress__ring" viewBox="0 0 120 120" aria-hidden="true">
+          <defs>
+            <linearGradient id="ringGradient" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0%" stop-color="#7fb0ff"/>
+              <stop offset="100%" stop-color="#2f6bff"/>
+            </linearGradient>
+          </defs>
+          <circle class="progress__track" cx="60" cy="60" r="52"/>
+          <circle class="progress__bar" cx="60" cy="60" r="52" id="progress-bar"/>
+        </svg>
+        <span class="progress__value" id="progress-value">0%</span>
+      </div>
+
+      <h2 class="sending__title" id="sending-title">Enviando suas fotos…</h2>
+      <p class="sending__text" id="sending-text">Preparando…</p>
+      <p class="sending__hint">Mantenha esta tela aberta até o fim do envio.</p>
+
+      <ul class="mini-list" id="mini-list" aria-label="Status de cada foto"></ul>
+    </section>
+
+    <!-- =========================================================
+         TELA 4 — RESULTADO (sucesso total ou parcial)
+         ========================================================= -->
+    <section class="screen screen--done" data-screen="done" aria-labelledby="done-title" hidden>
+      <div class="done__badge" id="done-badge" aria-hidden="true">
+        <svg viewBox="0 0 52 52"><circle class="done__circle" cx="26" cy="26" r="24"/><path class="done__check" d="M15 27l7 7 15-16"/></svg>
+      </div>
+
+      <h2 class="done__title" id="done-title">Foto enviada com sucesso!</h2>
+      <p class="done__text" id="done-text">Obrigado por compartilhar esse momento com a gente.</p>
+
+      <div class="done__actions">
+        <button type="button" class="btn btn--primary btn--block" id="btn-retry" data-action="retry" hidden>
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 0 1 13.7-5.6L20 8.5M20 4v4.5h-4.5M20 12a8 8 0 0 1-13.7 5.6L4 15.5M4 20v-4.5h4.5"/></svg>
+          <span id="btn-retry-label">Tentar novamente</span>
+        </button>
+        <button type="button" class="btn btn--primary btn--block" id="btn-more" data-action="more">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+          Enviar mais fotos
+        </button>
+      </div>
+    </section>
+  </main>
+
+  <!-- =========================================================
+       BOTTOM SHEET — escolha entre câmera e galeria
+       ========================================================= -->
+  <div class="sheet" id="sheet" aria-hidden="true">
+    <div class="sheet__backdrop" data-action="close-picker"></div>
+    <div class="sheet__panel" role="dialog" aria-modal="true" aria-labelledby="sheet-title">
+      <span class="sheet__handle" aria-hidden="true"></span>
+      <h3 class="sheet__title" id="sheet-title">Como você quer enviar?</h3>
+
+      <!-- Labels associadas aos inputs: forma mais compatível de abrir câmera/galeria no iOS e Android -->
+      <label class="option" for="input-camera">
+        <span class="option__icon" aria-hidden="true">
+          <svg class="icon" viewBox="0 0 24 24"><path d="M4 8.5A2.5 2.5 0 0 1 6.5 6h1.3l1.1-1.6A1.5 1.5 0 0 1 10.1 4h3.8a1.5 1.5 0 0 1 1.2.6L16.2 6h1.3A2.5 2.5 0 0 1 20 8.5v8a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 4 16.5z"/><circle cx="12" cy="12.5" r="3.5"/></svg>
+        </span>
+        <span class="option__text">
+          <strong>Tirar uma foto</strong>
+          <small>Abrir a câmera do celular</small>
+        </span>
+      </label>
+
+      <label class="option" for="input-gallery">
+        <span class="option__icon" aria-hidden="true">
+          <svg class="icon" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><circle cx="9" cy="10" r="1.8"/><path d="m20.5 16-4.8-4.8a1 1 0 0 0-1.4 0L6 19.5"/></svg>
+        </span>
+        <span class="option__text">
+          <strong>Escolher da galeria</strong>
+          <small>Selecione várias fotos de uma vez</small>
+        </span>
+      </label>
+
+      <button type="button" class="btn btn--ghost btn--block" data-action="close-picker">Cancelar</button>
+    </div>
+  </div>
+
+  <!-- Inputs nativos (visualmente ocultos, mas acessíveis pelas labels acima) -->
+  <input class="visually-hidden" type="file" id="input-camera" accept="image/*" capture="environment" tabindex="-1">
+  <input class="visually-hidden" type="file" id="input-gallery" accept="image/*" multiple tabindex="-1">
+
+  <!-- Mensagens rápidas -->
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script src="script.js"></script>
+</body>
+</html>
