@@ -5,6 +5,9 @@
    Envio:  cada foto é redimensionada no navegador (JPEG), convertida para
            base64 e enviada individualmente ao Web App do Google Apps Script,
            que grava o arquivo na pasta privada do Google Drive.
+           Vídeos não são convertidos: são enviados em partes (CHUNK_BYTES) ao
+           mesmo Web App, que repassa cada parte a um upload retomável do
+           Google Drive. Veja apps-script/Code.gs.
    Nenhuma credencial do Google fica aqui: a URL do Web App só permite
    ENVIAR fotos — não lista, não baixa e não exclui nada.
    ========================================================================== */
@@ -24,7 +27,9 @@
     MAX_DIMENSION: 2560,               // maior lado da foto após o redimensionamento (px)
     JPEG_QUALITY: 0.86,                // qualidade do JPEG gerado (0–1)
     MAX_ORIGINAL_BYTES: 15 * 1024 * 1024, // limite p/ fotos que o navegador não consegue converter (ex.: HEIC no Android/PC)
-    CONCURRENCY: 2,                    // fotos enviadas em paralelo
+    MAX_VIDEO_BYTES: 500 * 1024 * 1024, // maior vídeo aceito (deve bater com o Apps Script)
+    CHUNK_BYTES: 4 * 1024 * 1024,      // tamanho de cada parte do vídeo (múltiplo de 256 KB)
+    CONCURRENCY: 2,                    // arquivos enviados em paralelo
     MAX_ATTEMPTS: 4,                   // tentativas por foto antes de marcar como falha
     REQUEST_TIMEOUT_MS: 90 * 1000,     // tempo máximo de cada requisição
   };
@@ -45,7 +50,7 @@
   };
 
   // Códigos de erro do backend que não adianta repetir.
-  const FATAL_ERRORS = ['invalid_type', 'too_large', 'invalid_image', 'closed', 'bad_request', 'not_configured'];
+  const FATAL_ERRORS = ['invalid_type', 'too_large', 'invalid_image', 'closed', 'bad_request', 'not_configured', 'bad_session', 'session_expired', 'upload_failed'];
 
   /* ------------------------------------------------------------------------
      ELEMENTOS
@@ -55,6 +60,7 @@
     screens: document.querySelectorAll('[data-screen]'),
     sheet: $('#sheet'),
     inputCamera: $('#input-camera'),
+    inputVideo: $('#input-video'),
     inputGallery: $('#input-gallery'),
     thumbs: $('#thumbs'),
     reviewCount: $('#review-count'),
@@ -123,6 +129,27 @@
       /\.(jpe?g|png|webp|heic|heif|gif)$/i.test(file.name || '');
   }
 
+  function isVideo(file) {
+    return (file.type && file.type.indexOf('video/') === 0) ||
+      /\.(mp4|mov|m4v|3gp|webm|mkv|avi)$/i.test(file.name || '');
+  }
+
+  // "foto", "vídeo" ou "arquivo", conforme o que está na lista.
+  function noun(items, count) {
+    const videos = items.filter((it) => it.isVideo).length;
+    const kind = videos === 0 ? 'photo' : (videos === items.length ? 'video' : 'mixed');
+    const one = { photo: 'foto', video: 'vídeo', mixed: 'arquivo' }[kind];
+    const many = { photo: 'fotos', video: 'vídeos', mixed: 'arquivos' }[kind];
+    return count === 1 ? one : many;
+  }
+
+  // "selecionada" x "selecionado" etc. (foto é feminino, vídeo/arquivo masculino).
+  function genderEnd(items) {
+    return items.length && items.every((it) => !it.isVideo) ? 'a' : 'o';
+  }
+
+  function formatMB(bytes) { return Math.round(bytes / (1024 * 1024)) + ' MB'; }
+
   function onFilesChosen(event) {
     const input = event.target;
     const files = Array.from(input.files || []);
@@ -134,10 +161,13 @@
   function addFiles(files) {
     let skippedType = 0;
     let skippedLimit = 0;
+    let skippedSize = 0;
     let added = 0;
 
     files.forEach((file) => {
-      if (!isImage(file)) { skippedType++; return; }
+      const video = isVideo(file);
+      if (!video && !isImage(file)) { skippedType++; return; }
+      if (video && file.size > CONFIG.MAX_VIDEO_BYTES) { skippedSize++; return; }
       const duplicate = state.items.some((it) =>
         it.file.name === file.name && it.file.size === file.size && it.file.lastModified === file.lastModified);
       if (duplicate) return;
@@ -146,6 +176,8 @@
       const item = {
         id: ++state.seq,
         file,
+        isVideo: video,
+        fraction: 0,
         previewUrl: URL.createObjectURL(file),
         status: 'pending',
         error: null,
@@ -157,8 +189,9 @@
       added++;
     });
 
-    if (skippedType) toast(`${plural(skippedType, 'arquivo ignorado', 'arquivos ignorados')}: apenas imagens são aceitas.`, true);
-    if (skippedLimit) toast(`Limite de ${CONFIG.MAX_FILES_PER_BATCH} fotos por envio. Envie as demais em seguida.`, true);
+    if (skippedType) toast(`${plural(skippedType, 'arquivo ignorado', 'arquivos ignorados')}: apenas fotos e vídeos são aceitos.`, true);
+    if (skippedSize) toast(`${plural(skippedSize, 'vídeo ignorado', 'vídeos ignorados')}: o limite é de ${formatMB(CONFIG.MAX_VIDEO_BYTES)} por vídeo.`, true);
+    if (skippedLimit) toast(`Limite de ${CONFIG.MAX_FILES_PER_BATCH} arquivos por envio. Envie os demais em seguida.`, true);
 
     if (state.items.length) {
       updateReviewUI();
@@ -180,7 +213,7 @@
     addTileEl.innerHTML =
       '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>' +
       '<span>Adicionar</span>' +
-      '<button type="button" data-action="open-picker" aria-label="Adicionar mais fotos"></button>';
+      '<button type="button" data-action="open-picker" aria-label="Adicionar mais fotos ou vídeos"></button>';
     el.thumbs.appendChild(addTileEl);
     return addTileEl;
   }
@@ -190,24 +223,31 @@
     li.className = 'thumb';
     li.dataset.id = item.id;
 
-    const img = document.createElement('img');
-    img.alt = '';
-    img.decoding = 'async';
-    img.loading = 'lazy';
-    img.src = item.previewUrl;
-    img.addEventListener('error', () => {
-      // Ex.: HEIC em navegadores que não exibem esse formato. A foto ainda pode ser enviada.
+    const img = createPreview(item, () => {
+      // Ex.: HEIC ou vídeo que o navegador não exibe. O arquivo ainda pode ser enviado.
       img.remove();
       const fb = document.createElement('span');
       fb.className = 'thumb__fallback';
-      fb.textContent = item.file.name || 'Foto';
+      fb.textContent = item.file.name || (item.isVideo ? 'Vídeo' : 'Foto');
       li.prepend(fb);
     });
+    if (item.isVideo) {
+      li.classList.add('thumb--video');
+      const badge = document.createElement('span');
+      badge.className = 'thumb__badge';
+      badge.setAttribute('aria-hidden', 'true');
+      badge.innerHTML = '<svg viewBox="0 0 24 24"><path d="M8 5.5v13l10.5-6.5z"/></svg><span></span>';
+      li.appendChild(badge);
+      img.addEventListener('loadedmetadata', () => {
+        const d = img.duration;
+        if (isFinite(d) && d > 0) badge.lastChild.textContent = formatDuration(d);
+      });
+    }
 
     const remove = document.createElement('button');
     remove.type = 'button';
     remove.className = 'thumb__remove';
-    remove.setAttribute('aria-label', 'Remover esta foto');
+    remove.setAttribute('aria-label', item.isVideo ? 'Remover este vídeo' : 'Remover esta foto');
     remove.dataset.action = 'remove';
     remove.dataset.id = item.id;
     remove.innerHTML = '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>';
@@ -215,6 +255,33 @@
     li.append(img, remove);
     item.el = li;
     return li;
+  }
+
+  // Miniatura: <img> para fotos, <video> (primeiro quadro) para vídeos.
+  function createPreview(item, onError) {
+    let media;
+    if (item.isVideo) {
+      media = document.createElement('video');
+      media.muted = true;
+      media.playsInline = true;
+      media.setAttribute('playsinline', '');
+      media.setAttribute('muted', '');
+      media.preload = 'metadata';
+      media.src = item.previewUrl + '#t=0.1'; // faz o Safari exibir o primeiro quadro
+    } else {
+      media = document.createElement('img');
+      media.alt = '';
+      media.decoding = 'async';
+      media.loading = 'lazy';
+      media.src = item.previewUrl;
+    }
+    media.addEventListener('error', onError);
+    return media;
+  }
+
+  function formatDuration(seconds) {
+    const s = Math.round(seconds);
+    return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
   }
 
   function removeItem(id) {
@@ -235,8 +302,10 @@
 
   function updateReviewUI() {
     const n = state.items.length;
-    el.reviewCount.textContent = n === 1 ? '1 foto selecionada' : `${n} fotos selecionadas`;
-    el.btnSendLabel.textContent = n === 1 ? 'Enviar 1 foto' : `Enviar ${n} fotos`;
+    const word = noun(state.items, n);
+    const end = genderEnd(state.items);
+    el.reviewCount.textContent = n === 1 ? `1 ${word} selecionad${end}` : `${n} ${word} selecionad${end}s`;
+    el.btnSendLabel.textContent = `Enviar ${n} ${word}`;
     el.btnSend.disabled = n === 0;
   }
 
@@ -330,6 +399,10 @@
   async function postPhoto(payload) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), CONFIG.REQUEST_TIMEOUT_MS);
+    return postWith(payload, controller, timer);
+  }
+
+  async function postWith(payload, controller, timer) {
     let response;
     try {
       response = await fetch(CONFIG.UPLOAD_URL, {
@@ -392,6 +465,76 @@
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
   /* ------------------------------------------------------------------------
+     ENVIO DE VÍDEO EM PARTES
+     1) video_start  → o Apps Script abre um upload retomável no Drive
+     2) video_chunk  → cada parte (base64) é repassada ao Drive
+     3) video_status → após uma falha, pergunta ao Drive até onde já recebeu
+     ------------------------------------------------------------------------ */
+  async function uploadVideo(item, meta, items) {
+    const file = item.file;
+    const size = file.size;
+    const mimeType = file.type || guessMime(file.name);
+
+    for (let restart = 0; restart < 2; restart++) {
+      const started = await uploadWithRetry({
+        action: 'video_start',
+        filename: file.name || 'video',
+        mimeType,
+        size,
+        guest: meta.guest,
+        batch: meta.batchId,
+        index: meta.index,
+        total: meta.total,
+      });
+      const session = started.session;
+      if (!session) throw new UploadError('bad_response', false);
+
+      try {
+        let offset = 0;
+        while (offset < size) {
+          const end = Math.min(offset + CONFIG.CHUNK_BYTES, size);
+          const data = await blobToBase64(file.slice(offset, end));
+          const res = await uploadChunkWithRetry({ action: 'video_chunk', session, start: offset, size, data }, session, size);
+          if (res.done) { offset = size; break; }
+          // O Drive informa quantos bytes já tem; continua a partir dali.
+          offset = typeof res.next === 'number' ? res.next : end;
+          item.fraction = offset / size;
+          updateProgress(items);
+        }
+        item.fraction = 1;
+        return;
+      } catch (err) {
+        // Sessão do Drive expirou (ex.: celular ficou muito tempo sem rede): recomeça o vídeo uma vez.
+        if (err && err.code === 'session_expired' && restart === 0) { item.fraction = 0; continue; }
+        throw err;
+      }
+    }
+  }
+
+  async function uploadChunkWithRetry(payload, session, size) {
+    let lastError;
+    for (let attempt = 1; attempt <= CONFIG.MAX_ATTEMPTS + 2; attempt++) {
+      if (!navigator.onLine) await waitForOnline(30000);
+      try {
+        return await postPhoto(payload);
+      } catch (err) {
+        lastError = err;
+        if (!err.retryable || attempt === CONFIG.MAX_ATTEMPTS + 2) break;
+        await sleep(1500 * Math.pow(2, Math.min(attempt - 1, 3)) + Math.random() * 800);
+        // A parte pode ter chegado ao Drive mesmo com erro na resposta: confere antes de reenviar.
+        try {
+          const status = await postPhoto({ action: 'video_status', session, size });
+          if (status.done) return status;
+          if (typeof status.next === 'number' && status.next !== payload.start) return status;
+        } catch (e) {
+          if (e && !e.retryable) throw e;
+        }
+      }
+    }
+    throw lastError;
+  }
+
+  /* ------------------------------------------------------------------------
      ENVIO
      ------------------------------------------------------------------------ */
   async function startUpload(items) {
@@ -413,9 +556,11 @@
     state.sending = true;
     const batchId = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 
-    items.forEach((it) => { it.status = 'pending'; it.error = null; });
+    items.forEach((it) => { it.status = 'pending'; it.error = null; it.fraction = 0; });
     buildMiniList(items);
-    el.sendingTitle.textContent = items.length === 1 ? 'Enviando sua foto…' : 'Enviando suas fotos…';
+    const word = noun(items, items.length);
+    const fem = genderEnd(items) === 'a';
+    el.sendingTitle.textContent = `Enviando ${items.length === 1 ? (fem ? 'sua' : 'seu') : (fem ? 'suas' : 'seus')} ${word}…`;
     updateProgress(items);
     showScreen('sending');
     requestWakeLock();
@@ -438,6 +583,12 @@
 
   async function processItem(item, meta, items) {
     try {
+      if (item.isVideo) {
+        setStatus(item, 'uploading', items);
+        await uploadVideo(item, meta, items);
+        setStatus(item, 'done', items);
+        return;
+      }
       setStatus(item, 'processing', items);
       const prepared = await prepareImage(item);
       const data = await blobToBase64(prepared.blob);
@@ -475,16 +626,21 @@
 
   function updateProgress(items) {
     const total = items.length || 1;
-    const sum = items.reduce((acc, it) => acc + (STAGE_WEIGHT[it.status] || 0), 0);
+    const sum = items.reduce((acc, it) => {
+      if (it.isVideo && it.status === 'uploading') return acc + 0.05 + 0.9 * (it.fraction || 0);
+      return acc + (STAGE_WEIGHT[it.status] || 0);
+    }, 0);
     const pct = Math.round((sum / total) * 100);
     const sent = items.filter((it) => it.status === 'done').length;
 
     el.progressBar.style.strokeDashoffset = String(RING_LENGTH * (1 - sum / total));
     el.progressValue.textContent = pct + '%';
     el.progress.setAttribute('aria-valuenow', String(pct));
+    const word = noun(items, items.length);
+    const end = genderEnd(items);
     el.sendingText.textContent = items.length === 1
-      ? (sent ? 'Foto enviada!' : 'Enviando 1 foto')
-      : `${sent} de ${items.length} fotos enviadas`;
+      ? (sent ? `${word[0].toUpperCase() + word.slice(1)} enviad${end}!` : `Enviando 1 ${word}`)
+      : `${sent} de ${items.length} ${word} enviad${end}s`;
   }
 
   function buildMiniList(items) {
@@ -492,11 +648,8 @@
     items.forEach((item) => {
       const li = document.createElement('li');
       li.className = 'mini';
-      const img = document.createElement('img');
-      img.alt = '';
-      img.src = item.previewUrl;
-      img.onerror = () => img.remove();
-      li.appendChild(img);
+      const media = createPreview(item, () => media.remove());
+      li.appendChild(media);
       item.miniEl = li;
       el.miniList.appendChild(li);
     });
@@ -518,7 +671,9 @@
       // Sucesso total
       el.doneBadge.classList.remove('is-warning');
       check.setAttribute('d', 'M15 27l7 7 15-16');
-      el.doneTitle.textContent = ok.length === 1 ? 'Foto enviada com sucesso!' : 'Fotos enviadas com sucesso!';
+      const w = noun(ok, ok.length);
+      const e = genderEnd(ok);
+      el.doneTitle.textContent = `${w[0].toUpperCase() + w.slice(1)} enviad${e}${ok.length === 1 ? '' : 's'} com sucesso!`;
       el.doneText.textContent = 'Obrigado por compartilhar esse momento com a gente.';
       el.btnRetry.hidden = true;
       el.doneActions.classList.remove('has-retry');
@@ -529,12 +684,15 @@
     } else {
       el.doneBadge.classList.add('is-warning');
       check.setAttribute('d', 'M26 14v14M26 36.5v.5');
+      const w = noun(items, items.length);
+      const fem = genderEnd(items) === 'a';
+      const poss = items.length === 1 ? (fem ? 'sua' : 'seu') : (fem ? 'suas' : 'seus');
       el.doneTitle.textContent = ok.length
-        ? `${ok.length} de ${items.length} fotos enviadas`
-        : (items.length === 1 ? 'Não conseguimos enviar sua foto' : 'Não conseguimos enviar suas fotos');
+        ? `${ok.length} de ${items.length} ${w} enviad${fem ? 'a' : 'o'}s`
+        : `Não conseguimos enviar ${poss} ${w}`;
       el.doneText.textContent = describeFailure(failed);
       el.btnRetry.hidden = !failed.some((it) => it.error && it.error.retryable);
-      el.btnRetryLabel.textContent = failed.length === 1 ? 'Tentar enviar novamente' : `Tentar enviar ${failed.length} fotos novamente`;
+      el.btnRetryLabel.textContent = failed.length === 1 ? 'Tentar enviar novamente' : `Tentar enviar ${failed.length} ${noun(failed, failed.length)} novamente`;
       el.doneActions.classList.toggle('has-retry', !el.btnRetry.hidden);
 
       // Mantém somente as que falharam na seleção (para nova tentativa).
@@ -548,14 +706,14 @@
 
   function describeFailure(failed) {
     const codes = failed.map((it) => (it.error && it.error.code) || 'unknown');
-    if (codes.includes('closed')) return 'O envio de fotos para este álbum está encerrado. Obrigado pela participação!';
+    if (codes.includes('closed')) return 'O envio para este álbum está encerrado. Obrigado pela participação!';
     if (codes.every((c) => c === 'too_large' || c === 'invalid_type' || c === 'invalid_image')) {
-      return 'O formato ou o tamanho destas fotos não é suportado. Tente escolher outras imagens.';
+      return 'O formato ou o tamanho destes arquivos não é suportado. Tente escolher outros.';
     }
     if (!navigator.onLine || codes.some((c) => c === 'network' || c === 'timeout')) {
       return 'Parece que a conexão caiu durante o envio. Verifique sua internet (Wi-Fi ou dados móveis) e tente novamente.';
     }
-    return 'Tivemos uma instabilidade ao salvar as fotos. Aguarde alguns segundos e tente novamente.';
+    return 'Tivemos uma instabilidade ao salvar os arquivos. Aguarde alguns segundos e tente novamente.';
   }
 
   function resetToHome(openPicker) {
@@ -637,6 +795,7 @@
   });
 
   el.inputCamera.addEventListener('change', onFilesChosen);
+  el.inputVideo.addEventListener('change', onFilesChosen);
   el.inputGallery.addEventListener('change', onFilesChosen);
 
   document.addEventListener('keydown', (e) => {
